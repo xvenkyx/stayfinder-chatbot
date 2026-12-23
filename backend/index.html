@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StayFinder chatbot</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 760px; margin: 0 auto; padding: 16px; }
+  #log { border: 1px solid #ccc; border-radius: 6px; height: 65vh; overflow-y: auto; padding: 12px; }
+  .msg { margin: 10px 0; white-space: pre-wrap; line-height: 1.4; }
+  .user { text-align: right; }
+  .user span { background: #e8f0fe; padding: 6px 10px; border-radius: 6px; display: inline-block; }
+  .tools { font-size: 12px; color: #555; margin: 4px 0; }
+  .tools pre { white-space: pre-wrap; background: #f6f6f6; padding: 6px; margin: 4px 0; }
+  form { display: flex; gap: 8px; margin-top: 10px; }
+  input { flex: 1; padding: 8px; font-size: 15px; }
+  button { padding: 8px 14px; }
+  .hint { color: #666; font-size: 13px; }
+  .hint a { cursor: pointer; text-decoration: underline; }
+</style>
+</head>
+<body>
+<h2>StayFinder</h2>
+<p class="hint">Holiday stays in Lisbon, Barcelona, Amsterdam and Bangkok. Try:
+  <a>Find me a place in Lisbon for 2 under 120 EUR with great reviews</a> ·
+  <a>What's the weather in Barcelona this week?</a> ·
+  <a>Any public holidays in Thailand next April?</a> ·
+  <a>Show my bookings for me@example.com</a>
+</p>
+<div id="log"></div>
+<form id="f">
+  <input id="q" autocomplete="off" placeholder="Ask me to find, book, change or cancel a stay…" autofocus>
+  <button>Send</button>
+  <button type="button" id="reset">New chat</button>
+</form>
+<p class="hint">Listing data: <a href="https://insideairbnb.com" target="_blank" rel="noopener">Inside Airbnb</a> (CC BY 4.0).
+  Weather: Open-Meteo. Holidays: Nager.Date. Bookings are demo data.</p>
+
+<script>
+const log = document.getElementById("log"), q = document.getElementById("q");
+// A fresh conversation on every page load, so the bot never "remembers" a chat you can't see.
+let sid = crypto.randomUUID();
+
+function add(cls, text) {
+  const d = document.createElement("div");
+  d.className = "msg " + cls;
+  if (cls === "user") { const s = document.createElement("span"); s.textContent = text; d.appendChild(s); }
+  else {  // escape everything, then allow **bold** only
+    const esc = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    d.innerHTML = esc.replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
+  }
+  log.appendChild(d); log.scrollTop = log.scrollHeight;
+  return d;
+}
+
+function addTools(calls) {
+  if (!calls.length) return;
+  const det = document.createElement("details");
+  det.className = "tools";
+  det.innerHTML = "<summary></summary>";
+  det.firstChild.textContent = "🔧 " + calls.map(c => c.tool + (c.ok ? "" : " (failed)")).join(", ");
+  for (const c of calls) {
+    const pre = document.createElement("pre");
+    pre.textContent = c.tool + " " + JSON.stringify(c.input) + "\n→ " + c.output_preview;
+    det.appendChild(pre);
+  }
+  log.appendChild(det);
+}
+
+let busy = false;
+async function send(text) {
+  if (busy) return;  // one request at a time, so turns can't overwrite each other's history
+  busy = true; q.disabled = true;
+  add("user", text);
+  const wait = add("bot", "…thinking");
+  try {
+    const r = await fetch("chat", { method: "POST", headers: { "Content-Type": "application/json" },
+                                   body: JSON.stringify({ session_id: sid, message: text }) });
+    const data = await r.json();
+    wait.remove();
+    if (data.error) { add("bot", "⚠ " + data.error); return; }
+    addTools(data.tool_calls);
+    add("bot", data.reply);
+  } catch (e) { wait.textContent = "⚠ " + e; }
+  finally { busy = false; q.disabled = false; q.focus(); }
+}
+
+document.getElementById("f").onsubmit = e => {
+  e.preventDefault();
+  const t = q.value.trim(); if (!t) return;
+  q.value = ""; send(t);
+};
+document.querySelectorAll(".hint a:not([href])").forEach(a => a.onclick = () => send(a.textContent));
+document.getElementById("reset").onclick = async () => {
+  await fetch("reset", { method: "POST", body: JSON.stringify({ session_id: sid }) });
+  sid = crypto.randomUUID(); log.innerHTML = "";
+  add("bot", "Hi! I'm StayFinder. Where would you like to stay?");
+};
+add("bot", "Hi! I'm StayFinder. Where would you like to stay?");
+</script>
+</body>
+</html>
